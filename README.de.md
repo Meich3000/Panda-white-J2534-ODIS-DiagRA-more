@@ -56,7 +56,7 @@ python -c "from panda import Panda; print(Panda().get_version())"
 | Windows | 11 24H2, 11 26H2 |
 | ODIS | lizenziert |
 | DiagRA-D | 26.10.1 |
-| Flashen / Programmieren über ODIS | verifiziert, stabil |
+| Flashen / Programmieren über ODIS | verifiziert, stabil (v1.0.0) |
 
 ## Schnellstart
 
@@ -121,7 +121,8 @@ nur rohes CAN. Dadurch bleibt der Treiber klein und robust.
 - **Batteriespannung:** Der Treiber meldet die Spannung, die der Panda an seinem
   Versorgungseingang (OBD-Pin 16) misst. Liegt sie unter `VBATT_MIN_MV` (Standard 6 V), z. B. wenn
   der Panda direkt an den CAN-Leitungen ohne 12 V an Pin 16 hängt, meldet er `VBATT_FALLBACK_MV`
-  (Standard 13,0 V). Beide Werte stehen in `panda_j2534.cfg`. Mit dem Ersatzwert kann ein
+  (Standard 13,0 V), ebenso wenn der Panda per USB nicht lesbar ist. Beide Werte stehen in
+  `panda_j2534.cfg`. Mit dem Ersatzwert kann ein
   Unterspannungsschutz der Software nicht greifen. **Zum Flashen / Programmieren immer ein
   geregeltes Netzteil verwenden.**
 - Nur für Werkstatt- und Prüfstandsdiagnose. Nicht während der Fahrt verwenden.

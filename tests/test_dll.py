@@ -10,6 +10,7 @@ import socket
 import struct
 import subprocess
 import threading
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -27,9 +28,10 @@ def frame(cid, data, flags=0, ts=0):
 class FakeBackend(threading.Thread):
     """Answers the DLL protocol; read_reply = raw bytes after the status byte for READ."""
 
-    def __init__(self, read_reply=b'', vbatt_mv=12345):
+    def __init__(self, read_reply=b'', vbatt_mv=12345, read_delay=0.0):
         super().__init__(daemon=True)
         self.read_reply = read_reply
+        self.read_delay = read_delay
         self.vbatt_mv = vbatt_mv
         self.cmds = []
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -60,7 +62,10 @@ class FakeBackend(threading.Thread):
                 elif cmd == CONNECT:
                     self._rx(c, 8); c.sendall(b'\x00')
                 elif cmd == READ:
-                    self._rx(c, 8); c.sendall(b'\x00' + self.read_reply)
+                    self._rx(c, 8)
+                    if self.read_delay:
+                        time.sleep(self.read_delay)
+                    c.sendall(b'\x00' + self.read_reply)
                 elif cmd == VBATT:
                     c.sendall(b'\x00' + struct.pack('<I', self.vbatt_mv))
                 elif cmd in (CLEARRX, DISCONN):
@@ -118,6 +123,12 @@ class DllAgainstFakeBackend(unittest.TestCase):
         rc, text, _ = self.run_case('vbatt', vbatt_mv=12345)
         self.assertEqual(field(text, 'RET'), '0x0', text)
         self.assertEqual(field(text, 'VAL'), '12345', text)
+
+    def test_read_and_vbatt_from_two_threads_stay_in_sync(self):
+        rc, text, _ = self.run_case('concurrent', 40, read_delay=0.005,
+                                    read_reply=struct.pack('<I', 1) + frame(0x65F, b'\xF1\x02'))
+        self.assertEqual(rc, 0, 'harness process crashed: ' + text)
+        self.assertEqual(field(text, 'BAD'), '0', text)
 
     def test_clear_tx_does_not_clear_rx(self):
         rc, text, fb = self.run_case('cleartx')

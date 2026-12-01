@@ -62,6 +62,9 @@ typedef struct { unsigned long NumOfParams; SCONFIG *ConfigPtr; } SCONFIG_LIST;
 static SOCKET g_sock = INVALID_SOCKET;
 static char   g_err[256] = "no error";
 static int    g_wsa = 0;
+/* One request/reply exchange with the backend at a time: hosts may call the J2534 API from
+ * several threads (e.g. READ_VBATT from a timer while another thread is in ReadMsgs). */
+static CRITICAL_SECTION g_cs;
 
 static void set_err(const char *m){ lstrcpynA(g_err, m, sizeof(g_err)); }
 
@@ -138,7 +141,7 @@ static int ensure_backend(void){
 }
 
 /* ---- J2534 exports ---- */
-DLLEXP long STD PassThruOpen(void *pName, unsigned long *pDeviceID){
+static long do_Open(void *pName, unsigned long *pDeviceID){
     unsigned char c=C_OPEN, st, hw, l; char buf[256];
     (void)pName;
     if(ensure_backend()!=0) return 0x08;                 /* ERR_DEVICE_NOT_CONNECTED */
@@ -150,13 +153,13 @@ DLLEXP long STD PassThruOpen(void *pName, unsigned long *pDeviceID){
     return 0;
 }
 
-DLLEXP long STD PassThruClose(unsigned long DeviceID){
+static long do_Close(unsigned long DeviceID){
     unsigned char c=C_CLOSE, st; (void)DeviceID;
     if(g_sock!=INVALID_SOCKET){ sock_tx(&c,1); sock_rx(&st,1); f_close(g_sock); g_sock=INVALID_SOCKET; }
     return 0;
 }
 
-DLLEXP long STD PassThruConnect(unsigned long DeviceID, unsigned long ProtocolID,
+static long do_Connect(unsigned long DeviceID, unsigned long ProtocolID,
         unsigned long Flags, unsigned long BaudRate, unsigned long *pChannelID){
     unsigned char c=C_CONNECT, st; unsigned long pl[2];
     (void)DeviceID; (void)ProtocolID;
@@ -167,13 +170,13 @@ DLLEXP long STD PassThruConnect(unsigned long DeviceID, unsigned long ProtocolID
     return 0;
 }
 
-DLLEXP long STD PassThruDisconnect(unsigned long ChannelID){
+static long do_Disconnect(unsigned long ChannelID){
     unsigned char c=C_DISCONN, st; (void)ChannelID;
     if(g_sock!=INVALID_SOCKET){ sock_tx(&c,1); sock_rx(&st,1); }
     return 0;
 }
 
-DLLEXP long STD PassThruReadMsgs(unsigned long ChannelID, PASSTHRU_MSG *pMsg,
+static long do_ReadMsgs(unsigned long ChannelID, PASSTHRU_MSG *pMsg,
         unsigned long *pNumMsgs, unsigned long Timeout){
     unsigned char c=C_READ, st; unsigned long req[2], cnt, i;
     (void)ChannelID;
@@ -204,7 +207,7 @@ DLLEXP long STD PassThruReadMsgs(unsigned long ChannelID, PASSTHRU_MSG *pMsg,
     return cnt? 0 : ERR_BUFFER_EMPTY;
 }
 
-DLLEXP long STD PassThruWriteMsgs(unsigned long ChannelID, PASSTHRU_MSG *pMsg,
+static long do_WriteMsgs(unsigned long ChannelID, PASSTHRU_MSG *pMsg,
         unsigned long *pNumMsgs, unsigned long Timeout){
     unsigned long i,n; (void)ChannelID; (void)Timeout;
     if(!pNumMsgs || !pMsg) return ERR_NULL_PARAMETER;
@@ -223,7 +226,7 @@ DLLEXP long STD PassThruWriteMsgs(unsigned long ChannelID, PASSTHRU_MSG *pMsg,
     return 0;
 }
 
-DLLEXP long STD PassThruStartMsgFilter(unsigned long ChannelID, unsigned long FilterType,
+static long do_StartMsgFilter(unsigned long ChannelID, unsigned long FilterType,
         PASSTHRU_MSG *pMask, PASSTHRU_MSG *pPattern, PASSTHRU_MSG *pFlow, unsigned long *pFilterID){
     unsigned char c=C_FILTER, st; unsigned long fid=0x3001;
     (void)ChannelID;(void)FilterType;(void)pMask;(void)pPattern;(void)pFlow;
@@ -234,7 +237,7 @@ DLLEXP long STD PassThruStartMsgFilter(unsigned long ChannelID, unsigned long Fi
 
 DLLEXP long STD PassThruStopMsgFilter(unsigned long ChannelID, unsigned long FilterID){ (void)ChannelID;(void)FilterID; return 0; }
 
-DLLEXP long STD PassThruIoctl(unsigned long ChannelID, unsigned long IoctlID, void *pInput, void *pOutput){
+static long do_Ioctl(unsigned long ChannelID, unsigned long IoctlID, void *pInput, void *pOutput){
     (void)ChannelID;
     switch(IoctlID){
         case 3: {                                                       /* READ_VBATT (mV) from backend */
@@ -284,4 +287,33 @@ DLLEXP long STD PassThruGetLastError(char *pErrorDescription){
     return 0;
 }
 
-BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r){ (void)h;(void)reason;(void)r; return TRUE; }
+/* ---- exported entry points that talk to the backend: serialized by g_cs ---- */
+#define LOCKED(call) { long r_; EnterCriticalSection(&g_cs); r_ = (call); LeaveCriticalSection(&g_cs); return r_; }
+
+DLLEXP long STD PassThruOpen(void *pName, unsigned long *pDeviceID)
+    LOCKED(do_Open(pName, pDeviceID))
+DLLEXP long STD PassThruClose(unsigned long DeviceID)
+    LOCKED(do_Close(DeviceID))
+DLLEXP long STD PassThruConnect(unsigned long DeviceID, unsigned long ProtocolID,
+        unsigned long Flags, unsigned long BaudRate, unsigned long *pChannelID)
+    LOCKED(do_Connect(DeviceID, ProtocolID, Flags, BaudRate, pChannelID))
+DLLEXP long STD PassThruDisconnect(unsigned long ChannelID)
+    LOCKED(do_Disconnect(ChannelID))
+DLLEXP long STD PassThruReadMsgs(unsigned long ChannelID, PASSTHRU_MSG *pMsg,
+        unsigned long *pNumMsgs, unsigned long Timeout)
+    LOCKED(do_ReadMsgs(ChannelID, pMsg, pNumMsgs, Timeout))
+DLLEXP long STD PassThruWriteMsgs(unsigned long ChannelID, PASSTHRU_MSG *pMsg,
+        unsigned long *pNumMsgs, unsigned long Timeout)
+    LOCKED(do_WriteMsgs(ChannelID, pMsg, pNumMsgs, Timeout))
+DLLEXP long STD PassThruStartMsgFilter(unsigned long ChannelID, unsigned long FilterType,
+        PASSTHRU_MSG *pMask, PASSTHRU_MSG *pPattern, PASSTHRU_MSG *pFlow, unsigned long *pFilterID)
+    LOCKED(do_StartMsgFilter(ChannelID, FilterType, pMask, pPattern, pFlow, pFilterID))
+DLLEXP long STD PassThruIoctl(unsigned long ChannelID, unsigned long IoctlID, void *pInput, void *pOutput)
+    LOCKED(do_Ioctl(ChannelID, IoctlID, pInput, pOutput))
+
+BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r){
+    (void)h;(void)r;
+    if(reason==DLL_PROCESS_ATTACH) InitializeCriticalSection(&g_cs);
+    else if(reason==DLL_PROCESS_DETACH) DeleteCriticalSection(&g_cs);
+    return TRUE;
+}

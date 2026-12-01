@@ -55,7 +55,7 @@ python -c "from panda import Panda; print(Panda().get_version())"
 | Windows | 11 24H2, 11 26H2 |
 | ODIS | licensed |
 | DiagRA-D | 26.10.1 |
-| Flashing / programming via ODIS | verified, stable |
+| Flashing / programming via ODIS | verified, stable (v1.0.0) |
 
 ## Quick start
 
@@ -118,7 +118,8 @@ from the driver. This keeps the driver small and robust.
 - **Battery voltage:** the driver reports the voltage the panda measures at its supply input
   (OBD pin 16). If it is below `VBATT_MIN_MV` (default 6 V), e.g. when the panda is connected
   directly to the CAN lines without 12 V on pin 16, it reports `VBATT_FALLBACK_MV` (default 13.0 V).
-  Both values are set in `panda_j2534.cfg`. With the fallback, undervoltage protection in your
+  The fallback is also reported if the panda cannot be read via USB. Both values are set in
+  `panda_j2534.cfg`. With the fallback, undervoltage protection in your
   software cannot work. **For flashing / programming, always use a regulated power supply.**
 - For workshop and bench diagnostics only. Not for use while driving.
 - The debug firmware disables the panda's built-in vehicle safety checks. Only connect it

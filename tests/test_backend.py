@@ -80,6 +80,17 @@ class ReadPath(unittest.TestCase):
         self.assertEqual(cid, 0x123)
         self.assertEqual(flags & 0x02, 0x02)
 
+    def test_rx_drops_frames_longer_than_classic_can(self):
+        chunk = backend.pack_can_buffer([(0x700, bytes(12), 0, 0), (0x701, b'\x02', 0, 0)])
+        br = make_bridge(FakeUSB([chunk]))
+        self.assertEqual([m[0] for m in br.read(10, 30)], [0x701])
+
+    def test_cfg_int_tolerates_empty_or_bad_values(self):
+        self.assertEqual(backend._cfg_int({'X': ''}, 'X', 6000), 6000)
+        self.assertEqual(backend._cfg_int({'X': 'abc'}, 'X', 6000), 6000)
+        self.assertEqual(backend._cfg_int({'X': ' 7000 '}, 'X', 6000), 7000)
+        self.assertEqual(backend._cfg_int({}, 'X', 13000), 13000)
+
     def test_rx_ignores_other_bus(self):
         chunk = backend.pack_can_buffer([(0x700, b'\x01', 2, 0)])
         br = make_bridge(FakeUSB([chunk]))

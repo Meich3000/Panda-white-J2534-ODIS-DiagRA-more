@@ -43,13 +43,21 @@ def _load_cfg():
     return cfg
 
 
+def _cfg_int(cfg, key, default):
+    """Integer config value; empty or invalid values fall back to the default."""
+    try:
+        return int(str(cfg.get(key, default)).strip())
+    except ValueError:
+        return default
+
+
 _CFG = _load_cfg()
-PORT = int(_CFG.get('PORT', os.environ.get('PANDA_J2534_PORT', '23746')))
-BUS = int(_CFG.get('BUS', os.environ.get('PANDA_J2534_BUS', '0')))
+PORT = _cfg_int(_CFG, 'PORT', int(os.environ.get('PANDA_J2534_PORT', '23746')))
+BUS = _cfg_int(_CFG, 'BUS', int(os.environ.get('PANDA_J2534_BUS', '0')))
 # Battery voltage: real value from the panda health packet (VIN = OBD pin 16).
 # Below VBATT_MIN_MV (pin 16 not connected, e.g. direct CAN connection) report the fallback.
-VBATT_MIN_MV = int(_CFG.get('VBATT_MIN_MV', '6000'))
-VBATT_FALLBACK_MV = int(_CFG.get('VBATT_FALLBACK_MV', '13000'))
+VBATT_MIN_MV = _cfg_int(_CFG, 'VBATT_MIN_MV', 6000)
+VBATT_FALLBACK_MV = _cfg_int(_CFG, 'VBATT_FALLBACK_MV', 13000)
 
 OPEN, CONNECT, CONFIG, FILTER, WRITE, READ, CLEARRX, DISCONN, CLOSE, VBATT = range(1, 11)
 
@@ -256,6 +264,8 @@ class Bridge:
             if bus >= 128:                       # panda's own TX echo / rejected -> drop
                 continue
             if bus != self.bus:
+                continue
+            if len(d) > 8:                       # white panda = classic CAN; DLC>8 is garbage
                 continue
             self.rxq.append((addr, 0x02 if extended else 0, d, now))
         return True

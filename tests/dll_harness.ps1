@@ -5,9 +5,10 @@
 #   read      Open, Connect, ReadMsgs(-NumMsgs) -> prints RET/NUM/ID   (used by tests\test_dll.py)
 #   vbatt     Open, Ioctl READ_VBATT -> prints RET/VAL
 #   cleartx   Open, Connect, Ioctl CLEAR_TX_BUFFER, Ioctl CLEAR_RX_BUFFER -> prints RET
+#   concurrent  ReadMsgs in one thread, READ_VBATT in another (-NumMsgs = loops) -> prints BAD=
 param(
   [string]$Dll = (Join-Path (Split-Path $PSScriptRoot -Parent) 'panda_j2534.dll'),
-  [ValidateSet('live','read','vbatt','cleartx')][string]$Action = 'live',
+  [ValidateSet('live','read','vbatt','cleartx','concurrent')][string]$Action = 'live',
   [int]$NumMsgs = 1,
   [int]$Baud = 500000
 )
@@ -46,6 +47,28 @@ public static class J {
     Ver = F<DVer>(h, "PassThruReadVersion"); Err = F<DErr>(h, "PassThruGetLastError");
   }
   public static string LastError() { var s = new StringBuilder(256); Err(s); return s.ToString(); }
+  // One thread reads messages while another polls READ_VBATT on the same device (like a host timer thread).
+  public static string Concurrent(uint ch, int loops) {
+    int bad = 0;
+    var t = new System.Threading.Thread(() => {
+      IntPtr mem = Marshal.AllocHGlobal(MSG_SIZE);
+      for (int i = 0; i < loops; i++) {
+        uint num = 1; int r = Read(ch, mem, ref num, 100);
+        if (r != 0 || num != 1 || Marshal.ReadByte(mem, 26) != 0x06 || Marshal.ReadByte(mem, 27) != 0x5F) System.Threading.Interlocked.Increment(ref bad);
+      }
+      Marshal.FreeHGlobal(mem);
+    });
+    t.Start();
+    IntPtr v = Marshal.AllocHGlobal(4);
+    for (int i = 0; i < loops; i++) {
+      Marshal.WriteInt32(v, 0);
+      int r = Ioctl(ch, 3, IntPtr.Zero, v);
+      if (r != 0 || Marshal.ReadInt32(v) != 12345) System.Threading.Interlocked.Increment(ref bad);
+    }
+    Marshal.FreeHGlobal(v);
+    t.Join();
+    return "BAD=" + bad;
+  }
 }
 '@
 
@@ -93,6 +116,10 @@ switch ($Action) {
     $a = [J]::Ioctl.Invoke($ch, 7, [IntPtr]::Zero, [IntPtr]::Zero)   # CLEAR_TX_BUFFER
     $b = [J]::Ioctl.Invoke($ch, 8, [IntPtr]::Zero, [IntPtr]::Zero)   # CLEAR_RX_BUFFER
     "RET=0x{0:X} RET2=0x{1:X}" -f $a, $b
+  }
+  'concurrent' {
+    $r = [J]::Connect.Invoke($dev, 5, 0, [uint32]$Baud, [ref]$ch)
+    [J]::Concurrent($ch, $NumMsgs)
   }
   'live' {
     $fw = New-Object Text.StringBuilder 80; $dl = New-Object Text.StringBuilder 80; $api = New-Object Text.StringBuilder 80
