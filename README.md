@@ -22,7 +22,8 @@ the white panda a second life as a workshop diagnostic interface.
 - Registers as J2534 (04.04) device **`PANDA_white`** (vendor field `Comma.AI` = hardware maker)
 - Works with licensed ODIS and DiagRA-D, plus VC-Tool and other J2534 software
 - Does **not** modify any file of your diagnostic software, it only adds a J2534 driver
-- Bus selection (CAN0 / CAN1 via OBD relay / CAN2) in a small config file
+- Real battery voltage (`READ_VBATT`) from the panda, with a fallback for direct CAN connections
+- Bus selection (CAN0 / CAN1 / CAN2) in a small config file
 - One-click install / uninstall
 - Scope: classic CAN (ISO-TP / UDS / KWP-on-CAN is handled by your diagnostic software)
 
@@ -54,6 +55,7 @@ python -c "from panda import Panda; print(Panda().get_version())"
 | Windows | 11 24H2, 11 26H2 |
 | ODIS | licensed |
 | DiagRA-D | 26.10.1 |
+| Flashing / programming via ODIS | verified, stable |
 
 ## Quick start
 
@@ -74,9 +76,12 @@ python -c "from panda import Panda; print(Panda().get_version())"
 5. In ODIS / DiagRA-D / your J2534 software, select the interface **`PANDA_white`** and connect.
 
 **Bus selection:** edit `panda_j2534.cfg`.
-`BUS=0` = CAN0 (default) · `BUS=1` + `OBD=1` = CAN1 via OBD relay · `BUS=2` = CAN2.
+`BUS=0` = CAN0 (default) · `BUS=1` = CAN1 · `BUS=2` = CAN2.
 The backend reads this file only when it starts: close your software and end `pythonw.exe`
 in Task Manager, then reconnect.
+
+**Update:** unzip the new release, install the packages (step 3) and run `install.bat` from the
+new folder. It stops a running backend of the old version and re-registers the driver.
 
 **Uninstall:** run `uninstall.bat`.
 
@@ -110,9 +115,11 @@ from the driver. This keeps the driver small and robust.
 
 ## Important notes
 
-- **Battery voltage:** the driver reports a constant **13.0 V** (the panda cannot measure it).
-  Software undervoltage protection therefore does not work. **For flashing / programming,
-  always use a regulated power supply.**
+- **Battery voltage:** the driver reports the voltage the panda measures at its supply input
+  (OBD pin 16). If it is below `VBATT_MIN_MV` (default 6 V), e.g. when the panda is connected
+  directly to the CAN lines without 12 V on pin 16, it reports `VBATT_FALLBACK_MV` (default 13.0 V).
+  Both values are set in `panda_j2534.cfg`. With the fallback, undervoltage protection in your
+  software cannot work. **For flashing / programming, always use a regulated power supply.**
 - For workshop and bench diagnostics only. Not for use while driving.
 - The debug firmware disables the panda's built-in vehicle safety checks. Only connect it
   for diagnostic sessions.
@@ -130,6 +137,20 @@ python src\undecorate_exports.py panda_j2534.dll
 The second step is needed because TinyCC exports stdcall names decorated (`_PassThruOpen@8`),
 while J2534 hosts look up plain names (`PassThruOpen`). MSVC (`cl` from an x86 prompt) works too.
 
+## Self-test
+
+```
+python -m unittest discover -s tests -v
+```
+
+Runs the backend tests (no panda needed) and the DLL tests against a simulated backend
+(end `pythonw.exe` first, port 23746 must be free). With the panda connected and the driver
+installed, a live check of the J2534 calls:
+
+```
+%WINDIR%\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\dll_harness.ps1 -Action live
+```
+
 ## Community tests
 
 Tested it with other software or hardware? Please report it via an
@@ -143,10 +164,10 @@ Tested it with other software or hardware? Please report it via an
 
 ## Legal
 
-- For use with **properly licensed** diagnostic software only. No third-party software is
-  included, modified or distributed.
-- J2534 pass-thru is a standardized interface for vehicle diagnostics and repair
-  (see also the EU right to repair).
+- The package contains neither ODIS nor DiagRA-D nor panda firmware. Parts of the CAN packet
+  handling are based on MIT-licensed code by comma.ai; the license notices are in [NOTICE](NOTICE).
+- The driver registers an additional J2534 pass-thru interface. ODIS and DiagRA-D require your
+  own valid license.
 - Independent, unofficial community project. Not affiliated with, endorsed by or supported by
   comma.ai, Volkswagen AG, RA Consulting GmbH or any other vendor. All trademarks belong to their
   respective owners and are used only to describe compatibility. See [NOTICE](NOTICE).

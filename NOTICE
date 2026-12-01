@@ -48,5 +48,7 @@ only to describe compatibility.
 
 This is an independent, unofficial community project. It is not affiliated
 with, endorsed by or supported by comma.ai, Volkswagen AG, RA Consulting GmbH
-or any other software vendor. It does not include, modify or distribute any of
-their software; it only registers an additional J2534 driver on Windows.
+or any other software vendor. It contains neither ODIS nor DiagRA-D nor panda
+firmware and does not modify any vendor's software; it only registers an
+additional J2534 driver on Windows. Parts of the CAN packet handling are adapted
+from comma.ai's MIT-licensed code (see section 1).

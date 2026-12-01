@@ -23,7 +23,8 @@ Projekt gibt dem weißen Panda ein zweites Leben als Diagnose-Interface für die
 - Registriert sich als J2534-Gerät (04.04) **`PANDA_white`** (Herstellerfeld `Comma.AI` = Hardware-Hersteller)
 - Läuft mit lizenziertem ODIS und DiagRA-D sowie VC-Tool und weiterer J2534-Software
 - Verändert **keine** Datei Ihrer Diagnosesoftware, es wird nur ein J2534-Treiber ergänzt
-- Busauswahl (CAN0 / CAN1 über OBD-Relais / CAN2) über eine kleine Konfigurationsdatei
+- Echte Batteriespannung (`READ_VBATT`) vom Panda, mit Ersatzwert bei direktem CAN-Anschluss
+- Busauswahl (CAN0 / CAN1 / CAN2) über eine kleine Konfigurationsdatei
 - Installation / Deinstallation per Doppelklick
 - Umfang: Classic CAN (ISO-TP / UDS / KWP-on-CAN übernimmt die Diagnosesoftware)
 
@@ -55,6 +56,7 @@ python -c "from panda import Panda; print(Panda().get_version())"
 | Windows | 11 24H2, 11 26H2 |
 | ODIS | lizenziert |
 | DiagRA-D | 26.10.1 |
+| Flashen / Programmieren über ODIS | verifiziert, stabil |
 
 ## Schnellstart
 
@@ -76,9 +78,13 @@ python -c "from panda import Panda; print(Panda().get_version())"
 5. In ODIS / DiagRA-D / Ihrer J2534-Software das Interface **`PANDA_white`** wählen und verbinden.
 
 **Busauswahl:** `panda_j2534.cfg` bearbeiten.
-`BUS=0` = CAN0 (Standard) · `BUS=1` + `OBD=1` = CAN1 über OBD-Relais · `BUS=2` = CAN2.
+`BUS=0` = CAN0 (Standard) · `BUS=1` = CAN1 · `BUS=2` = CAN2.
 Das Backend liest die Datei nur beim Start: Software schließen, `pythonw.exe` im
 Task-Manager beenden, dann neu verbinden.
+
+**Aktualisieren:** Neues Release entpacken, Pakete installieren (Schritt 3) und `install.bat` im
+neuen Ordner ausführen. Es beendet ein laufendes Backend der alten Version und registriert den
+Treiber neu.
 
 **Deinstallieren:** `uninstall.bat` ausführen.
 
@@ -112,9 +118,12 @@ nur rohes CAN. Dadurch bleibt der Treiber klein und robust.
 
 ## Wichtige Hinweise
 
-- **Batteriespannung:** Der Treiber meldet konstant **13,0 V** (der Panda kann sie nicht messen).
-  Ein Unterspannungsschutz der Software greift deshalb nicht. **Zum Flashen / Programmieren
-  immer ein geregeltes Netzteil verwenden.**
+- **Batteriespannung:** Der Treiber meldet die Spannung, die der Panda an seinem
+  Versorgungseingang (OBD-Pin 16) misst. Liegt sie unter `VBATT_MIN_MV` (Standard 6 V), z. B. wenn
+  der Panda direkt an den CAN-Leitungen ohne 12 V an Pin 16 hängt, meldet er `VBATT_FALLBACK_MV`
+  (Standard 13,0 V). Beide Werte stehen in `panda_j2534.cfg`. Mit dem Ersatzwert kann ein
+  Unterspannungsschutz der Software nicht greifen. **Zum Flashen / Programmieren immer ein
+  geregeltes Netzteil verwenden.**
 - Nur für Werkstatt- und Prüfstandsdiagnose. Nicht während der Fahrt verwenden.
 - Die Debug-Firmware schaltet die eingebauten Fahrzeug-Sicherheitsprüfungen des Pandas ab.
   Den Panda nur für Diagnosesitzungen anschließen.
@@ -134,6 +143,20 @@ Der zweite Schritt ist nötig, weil TinyCC stdcall-Exporte dekoriert ablegt (`_P
 J2534-Programme aber die einfachen Namen suchen (`PassThruOpen`). MSVC (`cl` aus einer
 x86-Eingabeaufforderung) funktioniert ebenfalls.
 
+## Selbsttest
+
+```
+python -m unittest discover -s tests -v
+```
+
+Prüft das Backend (ohne Panda) und die DLL gegen ein simuliertes Backend (vorher `pythonw.exe`
+beenden, Port 23746 muss frei sein). Mit angeschlossenem Panda und installiertem Treiber ein
+Live-Test der J2534-Aufrufe:
+
+```
+%WINDIR%\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\dll_harness.ps1 -Action live
+```
+
 ## Community-Tests
 
 Mit anderer Software oder Hardware getestet? Bitte per
@@ -147,10 +170,11 @@ Mit anderer Software oder Hardware getestet? Bitte per
 
 ## Rechtliches
 
-- Nur zur Verwendung mit **ordnungsgemäß lizenzierter** Diagnosesoftware. Es wird keine
-  Fremdsoftware mitgeliefert, verändert oder verbreitet.
-- J2534-Pass-Thru ist eine standardisierte Schnittstelle für Fahrzeugdiagnose und -reparatur
-  (siehe auch das EU-Recht auf Reparatur).
+- Das Paket enthält weder ODIS noch DiagRA-D noch Panda-Firmware. Teile der
+  CAN-Paketverarbeitung basieren auf MIT-lizenziertem Code von comma.ai; die Lizenzhinweise
+  stehen in [NOTICE](NOTICE).
+- Der Treiber registriert ein zusätzliches J2534-Pass-Thru-Interface. Für ODIS und DiagRA-D wird
+  eine eigene gültige Lizenz benötigt.
 - Unabhängiges, inoffizielles Community-Projekt. Keine Verbindung zu comma.ai, Volkswagen AG,
   RA Consulting GmbH oder anderen Herstellern, weder unterstützt noch autorisiert. Alle Marken
   gehören ihren jeweiligen Inhabern und werden nur zur Beschreibung der Kompatibilität genannt.
