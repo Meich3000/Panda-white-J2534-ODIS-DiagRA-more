@@ -6,8 +6,8 @@ Panda-white-J2534-ODIS-DiagRA-more — third-party notices
 The CAN packet format code (pack_can_buffer / unpack_can_buffer, DLC tables,
 checksum) in panda_j2534_backend.py is adapted from the comma.ai "panda" project:
   https://github.com/commaai/panda
-python-panda (the "pandacan" pip package, also MIT licensed) is used at runtime
-to open the device. The panda firmware is NOT included in this project; it is
+python-panda (the "pandacan" pip package) is used at runtime to open the device;
+it is not included here and is installed separately via pip. The panda firmware is NOT included in this project; it is
 only referenced (see README).
 
 The comma.ai panda project is licensed as follows:

@@ -4,7 +4,7 @@
  * The VW layer does ISO-TP itself and only exchanges raw CAN, so this driver
  * forwards raw CAN over a local socket to panda_j2534_backend.py (python-panda).
  *
- * Self-sufficient on a stock VW layer: accepts NULL/"" device name,
+ * Accepts NULL/"" device name,
  * accepts every SET_CONFIG parameter, and answers READ_VBATT with 13000 mV.
  *
  * Winsock is loaded dynamically from ws2_32.dll so the file builds with TinyCC

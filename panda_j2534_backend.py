@@ -6,8 +6,9 @@ that over a tiny binary socket protocol.
 
 CAN I/O uses the panda USB device directly (raw bulk EP1 read / EP3 write + vendored
 pack/unpack_can_buffer in the *current* comma packet format: 6-byte header + checksum),
-so it works regardless of the installed python-panda version. python-panda is only used to
-open the device and read its identity. Control requests (safety, heartbeat, CAN speed,
+so the CAN path does not depend on python-panda's own packet code. python-panda (pinned to
+pandacan 0.0.9 for the white panda) is only used to open the device and read its identity.
+pack/unpack_can_buffer are adapted from comma.ai panda (MIT) - see NOTICE. Control requests (safety, heartbeat, CAN speed,
 clear, OBD relay) are sent via raw controlWrite.
 
 Protocol (little-endian), request = 1 byte cmd + payload, response = 1 byte status(0=OK,1=ERR):

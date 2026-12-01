@@ -20,7 +20,7 @@ Projekt gibt dem weißen Panda ein zweites Leben als Diagnose-Interface für die
 
 ## Funktionen
 
-- Registriert sich als J2534-Gerät (04.04) **`PANDA_white`** (Hersteller `Comma.AI`)
+- Registriert sich als J2534-Gerät (04.04) **`PANDA_white`** (Herstellerfeld `Comma.AI` = Hardware-Hersteller)
 - Läuft mit lizenziertem ODIS und DiagRA-D sowie VC-Tool und weiterer J2534-Software
 - Verändert **keine** Datei Ihrer Diagnosesoftware, es wird nur ein J2534-Treiber ergänzt
 - Busauswahl (CAN0 / CAN1 über OBD-Relais / CAN2) über eine kleine Konfigurationsdatei
@@ -33,8 +33,8 @@ Getestete Firmware: **`DEV-7c844754-DEBUG`**, gebaut aus dem comma.ai-panda-Repo
 [`7c84475`](https://github.com/commaai/panda/commit/7c84475410b26f75dd381af2b07714f128e4a4bc).
 
 Ein **DEBUG-Build** der Panda-Firmware ist nötig. Der Sicherheitsmodus `ALL_OUTPUT`, mit dem der
-Panda Diagnose-Botschaften senden darf, ist nur in Debug-Builds enthalten. comma.ai veröffentlicht
-keine fertigen Firmware-Dateien; die Firmware wird aus dem Quellcode gebaut, wie im
+Panda Diagnose-Botschaften senden darf, ist nur in Debug-Builds enthalten. Fertige Debug-Firmware
+zum Download gibt es nicht; die Firmware wird aus dem Quellcode gebaut, wie im
 [panda-Repository](https://github.com/commaai/panda) beschrieben (`board/` → `flash.py`, bzw.
 `recover.py`, falls der Panda noch den Werks-Bootloader hat).
 
@@ -62,22 +62,35 @@ python -c "from panda import Panda; print(Panda().get_version())"
    **„Add python.exe to PATH"** anhaken. Der Treiber startet sein Backend mit `pythonw.exe`.
 2. **Release-ZIP entpacken** in einen festen Ordner (z. B. `C:\Tools\Panda-white-J2534`).
    Die Registry zeigt auf diesen Ordner, nach der Installation also nicht mehr verschieben.
-3. **Python-Pakete installieren** in diesem Ordner:
+3. **Python-Pakete installieren** in diesem Ordner (zwei Befehle, in dieser Reihenfolge):
    ```
-   pip install -r requirements.txt
+   python -m pip install -r requirements.txt
+   python -m pip install --no-deps pandacan==0.0.9
    ```
-   Bei `pandacan==0.0.9` bleiben. Neuere Versionen unterstützen den weißen Panda nicht mehr.
+   Bei `pandacan==0.0.9` bleiben (neuere Versionen unterstützen den weißen Panda nicht mehr).
+   `--no-deps` ist nötig, weil die alten Abhängigkeits-Vorgaben auf aktuellem Python nicht
+   mehr bauen. Kein `pip --user` verwenden: Das Backend startet Python im isolierten Modus
+   und ignoriert Benutzer-site-packages. Ist Python für alle Benutzer installiert, pip aus
+   einer Administrator-Eingabeaufforderung starten.
 4. **`install.bat` ausführen** (fragt nach Administratorrechten).
 5. In ODIS / DiagRA-D / Ihrer J2534-Software das Interface **`PANDA_white`** wählen und verbinden.
 
 **Busauswahl:** `panda_j2534.cfg` bearbeiten.
 `BUS=0` = CAN0 (Standard) · `BUS=1` + `OBD=1` = CAN1 über OBD-Relais · `BUS=2` = CAN2.
-Danach in der Software neu verbinden.
+Das Backend liest die Datei nur beim Start: Software schließen, `pythonw.exe` im
+Task-Manager beenden, dann neu verbinden.
 
 **Deinstallieren:** `uninstall.bat` ausführen.
 
-**Panda wird nicht gefunden?** Prüfen, ob der WinUSB-Treiber dem Panda zugeordnet ist
-(z. B. mit [Zadig](https://zadig.akeo.ie/)) und kein anderes Programm den Panda belegt.
+### Fehlersuche
+
+- **Panda wird nicht gefunden:** Prüfen, ob der WinUSB-Treiber dem Panda zugeordnet ist
+  (z. B. mit [Zadig](https://zadig.akeo.ie/)) und kein anderes Programm den Panda belegt.
+- **Panda ab- und wieder angesteckt:** `pythonw.exe` im Task-Manager beenden, dann neu verbinden.
+- **Verbindung steht, aber kein Steuergerät antwortet:** Firmware prüfen. Release-Firmware
+  sendet nicht (siehe [Panda-Firmware](#panda-firmware)). Außerdem die Busauswahl prüfen.
+- **Ordner nach der Installation verschoben:** `install.bat` am neuen Ort erneut ausführen.
+- **Log:** `panda_j2534_backend.log` neben der DLL.
 
 ## Funktionsweise
 
