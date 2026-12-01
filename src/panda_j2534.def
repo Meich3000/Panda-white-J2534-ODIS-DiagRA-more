@@ -1,0 +1,17 @@
+LIBRARY panda_j2534.dll
+
+EXPORTS
+_PassThruClose@4
+_PassThruConnect@20
+_PassThruDisconnect@4
+_PassThruGetLastError@4
+_PassThruIoctl@16
+_PassThruOpen@8
+_PassThruReadMsgs@16
+_PassThruReadVersion@16
+_PassThruSetProgrammingVoltage@12
+_PassThruStartMsgFilter@24
+_PassThruStartPeriodicMsg@16
+_PassThruStopMsgFilter@8
+_PassThruStopPeriodicMsg@8
+_PassThruWriteMsgs@16

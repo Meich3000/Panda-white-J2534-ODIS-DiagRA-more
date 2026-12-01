@@ -1,0 +1,52 @@
+Panda-white-J2534-ODIS-DiagRA-more — third-party notices
+=========================================================
+
+1. comma.ai panda
+-----------------
+The CAN packet format code (pack_can_buffer / unpack_can_buffer, DLC tables,
+checksum) in panda_j2534_backend.py is adapted from the comma.ai "panda" project:
+  https://github.com/commaai/panda
+python-panda (the "pandacan" pip package, also MIT licensed) is used at runtime
+to open the device. The panda firmware is NOT included in this project; it is
+only referenced (see README).
+
+The comma.ai panda project is licensed as follows:
+
+  MIT License
+
+  Copyright (c) 2016, Comma.ai, Inc.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+2. TinyCC
+---------
+Building the DLL (optional) uses TinyCC (https://bellard.org/tcc/, LGPL).
+TinyCC is NOT included; download it separately if you want to rebuild.
+
+3. Trademarks
+-------------
+"panda" and "comma.ai" are names of comma.ai, Inc. "ODIS" and related marks
+belong to Volkswagen AG. "DiagRA" belongs to RA Consulting GmbH. All other
+product names and trademarks belong to their respective owners. They are used
+only to describe compatibility.
+
+This is an independent, unofficial community project. It is not affiliated
+with, endorsed by or supported by comma.ai, Volkswagen AG, RA Consulting GmbH
+or any other software vendor. It does not include, modify or distribute any of
+their software; it only registers an additional J2534 driver on Windows.
