@@ -8,16 +8,17 @@ CAN I/O uses the panda USB device directly (raw bulk EP1 read / EP3 write + vend
 pack/unpack_can_buffer in the *current* comma packet format: 6-byte header + checksum),
 so the CAN path does not depend on python-panda's own packet code. python-panda (pinned to
 pandacan 0.0.9 for the white panda) is only used to open the device and read its identity.
-pack/unpack_can_buffer are adapted from comma.ai panda (MIT) - see NOTICE. Control requests (safety, heartbeat, CAN speed,
-clear, OBD relay) are sent via raw controlWrite.
+pack/unpack_can_buffer are adapted from comma.ai panda (MIT) - see NOTICE.
+Control requests (safety, heartbeat, CAN speed, clear) are sent via raw controlWrite;
+the health packet (battery voltage) is read via controlRead.
 
 Protocol (little-endian), request = 1 byte cmd + payload, response = 1 byte status(0=OK,1=ERR):
   OPEN 1 -> u8 hw, u8 slen, serial, u8 flen, fw
   CONNECT 2  u32 baud, u32 flags     | CONFIG 3  u8 loopback,u32 rate | FILTER 4 -> u32 id
   WRITE 5  u32 id,u8 ext,u8 len,data | READ 6  u32 max,u32 tmo -> u32 cnt, cnt*(u32 id,u8 flags,u8 len,data,u32 ts)
-  CLEARRX 7 | DISCONN 8 | CLOSE 9
+  CLEARRX 7 | DISCONN 8 | CLOSE 9 | VBATT 10 -> u32 mV
 
-Config via panda_j2534.cfg next to this file (KEY=VALUE): PORT, BUS, OBD.
+Config via panda_j2534.cfg next to this file (KEY=VALUE): PORT, BUS, VBATT_MIN_MV, VBATT_FALLBACK_MV.
 """
 import os
 import socket
@@ -45,12 +46,17 @@ def _load_cfg():
 _CFG = _load_cfg()
 PORT = int(_CFG.get('PORT', os.environ.get('PANDA_J2534_PORT', '23746')))
 BUS = int(_CFG.get('BUS', os.environ.get('PANDA_J2534_BUS', '0')))
-OBD = str(_CFG.get('OBD', os.environ.get('PANDA_J2534_OBD', '0'))) in ('1', 'true', 'True')
+# Battery voltage: real value from the panda health packet (VIN = OBD pin 16).
+# Below VBATT_MIN_MV (pin 16 not connected, e.g. direct CAN connection) report the fallback.
+VBATT_MIN_MV = int(_CFG.get('VBATT_MIN_MV', '6000'))
+VBATT_FALLBACK_MV = int(_CFG.get('VBATT_FALLBACK_MV', '13000'))
 
-OPEN, CONNECT, CONFIG, FILTER, WRITE, READ, CLEARRX, DISCONN, CLOSE = range(1, 10)
+OPEN, CONNECT, CONFIG, FILTER, WRITE, READ, CLEARRX, DISCONN, CLOSE, VBATT = range(1, 11)
 
 # ---- panda USB constants / current CAN packet format -----------------------
 REQ_OUT = usb1.ENDPOINT_OUT | usb1.TYPE_VENDOR | usb1.RECIPIENT_DEVICE   # 0x40
+REQ_IN = usb1.ENDPOINT_IN | usb1.TYPE_VENDOR | usb1.RECIPIENT_DEVICE     # 0xc0
+HEALTH_REQ = 0xd2           # firmware 7c84475: struct health_t (packed), voltage_pkt = bytes 4..7
 EP_CAN_READ = 1
 EP_CAN_WRITE = 3
 SAFETY_SILENT = 0
@@ -68,10 +74,10 @@ def _checksum(d):
 
 
 def pack_can_buffer(arr):
-    """arr = [(address, data_bytes, bus)] -> one bytearray (comma format)."""
+    """arr = [(address, data_bytes, bus, extended)] -> one bytearray (comma format)."""
     out = bytearray()
-    for address, dat, bus in arr:
-        extended = 1 if address >= 0x800 else 0
+    for address, dat, bus, extended in arr:
+        extended = 1 if (extended or address >= 0x800) else 0
         dlc = LEN_TO_DLC[len(dat)]
         h = bytearray(HEAD)
         word = (address << 3) | (extended << 2)
@@ -87,7 +93,7 @@ def pack_can_buffer(arr):
 
 
 def unpack_can_buffer(dat):
-    """-> (list of (address, data, bus), leftover). bus>=128 = returned/rejected echo."""
+    """-> (list of (address, data, bus, extended), leftover). bus>=128 = returned/rejected echo."""
     ret = []
     while len(dat) >= HEAD:
         dlc = dat[0] >> 4
@@ -104,7 +110,8 @@ def unpack_can_buffer(dat):
         if _checksum(dat[:HEAD + data_len]) != 0:
             dat = dat[1:]   # resync on bad checksum
             continue
-        ret.append((address, bytes(dat[HEAD:HEAD + data_len]), bus))
+        extended = (header[1] >> 2) & 0x1
+        ret.append((address, bytes(dat[HEAD:HEAD + data_len]), bus, extended))
         dat = dat[HEAD + data_len:]
     return ret, dat
 
@@ -132,6 +139,7 @@ class Bridge:
         self.bus = BUS
         self.connected = False
         self.rxbuf = b''
+        self.rxq = []             # decoded RX frames not yet delivered: (id, flags, data, ts)
         self.echo_queue = []
         self.last_hb = 0.0
         self.next_filter = 0x3000
@@ -179,11 +187,6 @@ class Bridge:
 
     def connect(self, baud, flags):
         self._open()
-        if OBD and self.bus == 1:
-            try:
-                self._ctl(0xdb, 1, 0)                     # OBD relay on
-            except Exception as e:
-                log('obd relay failed', e)
         try:
             self._ctl(0xde, self.bus, int((baud // 1000) * 10))   # set_can_speed_kbps
         except Exception as e:
@@ -208,6 +211,7 @@ class Bridge:
 
     def _clear(self):
         self.echo_queue.clear()
+        self.rxq.clear()
         self.rxbuf = b''
         try:
             self._ctl(0xf1, 0xFFFF, 0)                    # can_clear(all)
@@ -225,13 +229,36 @@ class Bridge:
     def write(self, can_id, ext, data):
         self._open()
         self._hb()
-        self.echo_queue.append((can_id, 0x01 | (0x02 if ext else 0), bytes(data)))
+        ext = 1 if ext else 0
         try:
-            self.h.bulkWrite(EP_CAN_WRITE, bytes(pack_can_buffer([(can_id, bytes(data), self.bus)])), timeout=100)
+            self.h.bulkWrite(EP_CAN_WRITE, bytes(pack_can_buffer([(can_id, bytes(data), self.bus, ext)])), timeout=100)
             log('TX %X' % can_id, bytes(data).hex(), 'bus', self.bus)
         except Exception as e:
             log('bulkWrite failed id=%X:' % can_id, e)
             raise
+        # loopback echo only for frames that were really handed to the panda
+        self.echo_queue.append((can_id, 0x01 | (0x02 if ext else 0), bytes(data)))
+
+    def _poll_usb(self):
+        """One bulkRead; decoded frames for our bus go to self.rxq. Returns True if data came in."""
+        try:
+            dat = self.h.bulkRead(EP_CAN_READ, 16384, timeout=20)
+        except usb1.USBErrorTimeout:
+            return False
+        except Exception as e:
+            log('bulkRead failed', e)
+            return False
+        if not dat:
+            return False
+        msgs, self.rxbuf = unpack_can_buffer(self.rxbuf + bytes(dat))
+        now = int(time.time() * 1e6) & 0xFFFFFFFF
+        for addr, d, bus, extended in msgs:
+            if bus >= 128:                       # panda's own TX echo / rejected -> drop
+                continue
+            if bus != self.bus:
+                continue
+            self.rxq.append((addr, 0x02 if extended else 0, d, now))
+        return True
 
     def read(self, maxn, timeout_ms):
         out = []
@@ -239,32 +266,30 @@ class Bridge:
             cid, flags, d = self.echo_queue.pop(0)
             out.append((cid, flags, d, int(time.time() * 1e6) & 0xFFFFFFFF))
         deadline = time.time() + timeout_ms / 1000.0
-        while len(out) < maxn:
-            self._hb()
-            dat = b''
-            try:
-                dat = self.h.bulkRead(EP_CAN_READ, 16384, timeout=20)
-            except usb1.USBErrorTimeout:
-                dat = b''
-            except Exception as e:
-                log('bulkRead failed', e)
-                dat = b''
-            if dat:
-                msgs, self.rxbuf = unpack_can_buffer(self.rxbuf + bytes(dat))
-                now = int(time.time() * 1e6) & 0xFFFFFFFF
-                for addr, d, bus in msgs:
-                    if bus >= 128:                       # panda's own TX echo / rejected -> drop
-                        continue
-                    if (bus & 0x7F) != self.bus:
-                        continue
-                    out.append((addr, 0x02 if addr > 0x7FF else 0, d, now))
-                    if len(out) >= maxn:
-                        break
-            if len(out) >= maxn or time.time() >= deadline:
+        polled = False
+        while True:
+            while self.rxq and len(out) < maxn:
+                out.append(self.rxq.pop(0))
+            if len(out) >= maxn or (polled and time.time() >= deadline):
                 break
-            if not dat:
+            self._hb()
+            got = self._poll_usb()          # always poll USB at least once (timeout 0 = poll)
+            polled = True
+            if not got and time.time() < deadline:
                 time.sleep(0.002)
         return out
+
+    def vbatt(self):
+        """Battery voltage in mV from the health packet; fallback if pin 16 is not connected."""
+        try:
+            h = self.h.controlRead(REQ_IN, HEALTH_REQ, 0, 0, 64, timeout=100)
+            mv = struct.unpack_from('<I', bytes(h), 4)[0]
+        except Exception as e:
+            log('vbatt read failed, fallback', e)
+            return VBATT_FALLBACK_MV
+        if mv < VBATT_MIN_MV:
+            return VBATT_FALLBACK_MV
+        return mv
 
     def clearrx(self):
         self._clear()
@@ -277,6 +302,13 @@ class Bridge:
             except Exception:
                 pass
         log('disconnect')
+
+    def end_session(self):
+        """Client gone (normal or crash): silence the panda and drop all buffered state."""
+        self.disconnect()
+        self.echo_queue.clear()
+        self.rxq.clear()
+        self.rxbuf = b''
 
     def close(self):
         self.disconnect()
@@ -340,6 +372,8 @@ def handle(conn, br):
                 br.close()
                 conn.sendall(b'\x00')
                 return
+            elif cmd == VBATT:
+                conn.sendall(b'\x00' + struct.pack('<I', br.vbatt()))
             else:
                 conn.sendall(b'\x01')
         except Exception as e:
@@ -356,7 +390,8 @@ def main():
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(('127.0.0.1', PORT))
     srv.listen(1)
-    log('listening on 127.0.0.1:%d  bus=%d obd=%s' % (PORT, BUS, OBD))
+    log('listening on 127.0.0.1:%d  bus=%d vbatt_min=%d fallback=%d'
+        % (PORT, BUS, VBATT_MIN_MV, VBATT_FALLBACK_MV))
     br = Bridge()
     while True:
         conn, _ = srv.accept()
@@ -368,6 +403,7 @@ def main():
             log('conn closed', e)
         finally:
             conn.close()
+            br.end_session()
 
 
 if __name__ == '__main__':

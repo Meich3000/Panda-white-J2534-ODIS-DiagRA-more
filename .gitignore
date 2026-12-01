@@ -3,3 +3,4 @@ __pycache__/
 src/tcc/
 release/
 .superpowers/
+/panda_j2534.def

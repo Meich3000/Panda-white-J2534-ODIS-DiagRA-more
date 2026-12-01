@@ -5,7 +5,8 @@
  * forwards raw CAN over a local socket to panda_j2534_backend.py (python-panda).
  *
  * Accepts NULL/"" device name,
- * accepts every SET_CONFIG parameter, and answers READ_VBATT with 13000 mV.
+ * accepts every SET_CONFIG parameter, answers READ_VBATT with the backend's value
+ * (measured, or a configurable fallback when OBD pin 16 is not connected).
  *
  * Winsock is loaded dynamically from ws2_32.dll so the file builds with TinyCC
  * 0.9.27 (whose bundled headers lack winsock2.h).  Build:
@@ -45,7 +46,13 @@ static pSetsockopt  f_setsockopt;
 #define TCP_NODELAY 1
 
 /* ---- backend protocol ---- */
-enum { C_OPEN=1, C_CONNECT, C_CONFIG, C_FILTER, C_WRITE, C_READ, C_CLEARRX, C_DISCONN, C_CLOSE };
+enum { C_OPEN=1, C_CONNECT, C_CONFIG, C_FILTER, C_WRITE, C_READ, C_CLEARRX, C_DISCONN, C_CLOSE, C_VBATT };
+
+/* ---- J2534 error codes used here ---- */
+#define ERR_NULL_PARAMETER       0x04
+#define ERR_FAILED               0x07
+#define ERR_DEVICE_NOT_CONNECTED 0x08
+#define ERR_BUFFER_EMPTY         0x10
 
 /* ---- J2534 types ---- */
 typedef struct { unsigned long ProtocolID, RxStatus, TxFlags, Timestamp, DataSize, ExtraDataIndex; unsigned char Data[4128]; } PASSTHRU_MSG;
@@ -85,6 +92,12 @@ static int sock_rx(void *buf, int n){
     char *p=(char*)buf; int s;
     while(n>0){ s=f_recv(g_sock,p,n,0); if(s<=0) return -1; p+=s; n-=s; }
     return 0;
+}
+/* Backend answer broken or out of bounds: the stream is no longer in sync -> drop it. */
+static long drop_conn(const char *why){
+    if(g_sock!=INVALID_SOCKET){ f_close(g_sock); g_sock=INVALID_SOCKET; }
+    set_err(why);
+    return ERR_FAILED;
 }
 
 static void spawn_backend(void){
@@ -164,15 +177,20 @@ DLLEXP long STD PassThruReadMsgs(unsigned long ChannelID, PASSTHRU_MSG *pMsg,
         unsigned long *pNumMsgs, unsigned long Timeout){
     unsigned char c=C_READ, st; unsigned long req[2], cnt, i;
     (void)ChannelID;
-    if(g_sock==INVALID_SOCKET || !pNumMsgs){ if(pNumMsgs)*pNumMsgs=0; return 0x08; }
+    if(!pNumMsgs || !pMsg){ if(pNumMsgs)*pNumMsgs=0; return ERR_NULL_PARAMETER; }
+    if(g_sock==INVALID_SOCKET){ *pNumMsgs=0; return ERR_DEVICE_NOT_CONNECTED; }
     req[0]=*pNumMsgs; req[1]=Timeout;
-    if(sock_tx(&c,1)||sock_tx(req,8)||sock_rx(&st,1)||st){ *pNumMsgs=0; set_err("read failed"); return 0x01; }
-    if(sock_rx(&cnt,4)){ *pNumMsgs=0; return 0x01; }
+    *pNumMsgs=0;
+    if(sock_tx(&c,1)||sock_tx(req,8)||sock_rx(&st,1)) return drop_conn("read: backend connection lost");
+    if(st){ set_err("read failed"); return ERR_FAILED; }
+    if(sock_rx(&cnt,4)) return drop_conn("read: backend connection lost");
+    if(cnt>req[0]) return drop_conn("read: backend returned more messages than requested");
     for(i=0;i<cnt;i++){
         unsigned long id,ts; unsigned char flags,len,data[8]; PASSTHRU_MSG *m=&pMsg[i];
-        if(sock_rx(&id,4)||sock_rx(&flags,1)||sock_rx(&len,1)) return 0x01;
-        if(len && sock_rx(data,len)) return 0x01;
-        if(sock_rx(&ts,4)) return 0x01;
+        if(sock_rx(&id,4)||sock_rx(&flags,1)||sock_rx(&len,1)) return drop_conn("read: backend connection lost");
+        if(len>8) return drop_conn("read: backend returned CAN payload > 8 bytes");
+        if(len && sock_rx(data,len)) return drop_conn("read: backend connection lost");
+        if(sock_rx(&ts,4)) return drop_conn("read: backend connection lost");
         ZeroMemory(m,sizeof(*m));
         m->ProtocolID=5;
         m->RxStatus=((flags&1)?0x01:0) | ((flags&2)?0x100:0);
@@ -183,13 +201,14 @@ DLLEXP long STD PassThruReadMsgs(unsigned long ChannelID, PASSTHRU_MSG *pMsg,
         m->DataSize=4+len;
     }
     *pNumMsgs=cnt;
-    return cnt? 0 : 0x10;                                 /* ERR_BUFFER_EMPTY */
+    return cnt? 0 : ERR_BUFFER_EMPTY;
 }
 
 DLLEXP long STD PassThruWriteMsgs(unsigned long ChannelID, PASSTHRU_MSG *pMsg,
         unsigned long *pNumMsgs, unsigned long Timeout){
     unsigned long i,n; (void)ChannelID; (void)Timeout;
-    if(g_sock==INVALID_SOCKET || !pNumMsgs) return 0x08;
+    if(!pNumMsgs || !pMsg) return ERR_NULL_PARAMETER;
+    if(g_sock==INVALID_SOCKET) return ERR_DEVICE_NOT_CONNECTED;
     n=*pNumMsgs;
     for(i=0;i<n;i++){
         PASSTHRU_MSG *m=&pMsg[i]; unsigned char c=C_WRITE, st, ext, len, hdr[6]; unsigned long id;
@@ -218,9 +237,17 @@ DLLEXP long STD PassThruStopMsgFilter(unsigned long ChannelID, unsigned long Fil
 DLLEXP long STD PassThruIoctl(unsigned long ChannelID, unsigned long IoctlID, void *pInput, void *pOutput){
     (void)ChannelID;
     switch(IoctlID){
-        case 3:  if(pOutput) *(unsigned long*)pOutput=13000; return 0;   /* READ_VBATT -> 13.0 V */
+        case 3: {                                                       /* READ_VBATT (mV) from backend */
+            unsigned char c=C_VBATT, st; unsigned long mv;
+            if(!pOutput) return ERR_NULL_PARAMETER;
+            if(g_sock==INVALID_SOCKET) return ERR_DEVICE_NOT_CONNECTED;
+            if(sock_tx(&c,1)||sock_rx(&st,1)) return drop_conn("vbatt: backend connection lost");
+            if(st){ set_err("vbatt failed"); return ERR_FAILED; }
+            if(sock_rx(&mv,4)) return drop_conn("vbatt: backend connection lost");
+            *(unsigned long*)pOutput=mv; return 0; }
         case 14: if(pOutput) *(unsigned long*)pOutput=0; return 0;       /* READ_PROG_VOLTAGE */
-        case 7: case 8: {                                               /* CLEAR_TX/RX_BUFFER */
+        case 7: return 0;                    /* CLEAR_TX_BUFFER: TX is synchronous, nothing is buffered */
+        case 8: {                                                       /* CLEAR_RX_BUFFER */
             unsigned char c=C_CLEARRX, st; if(g_sock!=INVALID_SOCKET){ sock_tx(&c,1); sock_rx(&st,1); } return 0; }
         case 2: {                                                       /* SET_CONFIG */
             SCONFIG_LIST *l=(SCONFIG_LIST*)pInput; unsigned long i, rate=0, loop=0;
@@ -247,7 +274,7 @@ DLLEXP long STD PassThruStopPeriodicMsg(unsigned long ChannelID, unsigned long M
 DLLEXP long STD PassThruReadVersion(unsigned long DeviceID, char *pFirmware, char *pDll, char *pApi){
     (void)DeviceID;
     if(pFirmware) lstrcpyA(pFirmware,"panda white");
-    if(pDll)      lstrcpyA(pDll,"panda_j2534 1.0");
+    if(pDll)      lstrcpyA(pDll,"panda_j2534 1.0.1");
     if(pApi)      lstrcpyA(pApi,"04.04");
     return 0;
 }

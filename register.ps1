@@ -10,6 +10,14 @@ $oldKeys  = @('comma panda')       # fruehere Namen, werden mit aufgeraeumt
 $roots = @('HKLM:\SOFTWARE\WOW6432Node\PassThruSupport.04.04',   # 32-Bit-Sicht (der VW-Layer liest diese)
            'HKLM:\SOFTWARE\PassThruSupport.04.04')               # 64-Bit-Sicht
 
+# Laufende Backends (auch aus aelteren Versionen/Ordnern) beenden, sonst bedient ein altes
+# Backend die neue DLL. / Stop running backends (also from older versions/folders).
+Get-CimInstance Win32_Process -Filter "Name like 'python%'" -ErrorAction SilentlyContinue |
+  Where-Object { $_.CommandLine -match 'panda_j2534_backend\.py' } |
+  ForEach-Object {
+    try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop; "Backend beendet / stopped: PID $($_.ProcessId)" } catch {}
+  }
+
 foreach ($r in $roots) {
   # alte Namen immer entfernen
   foreach ($ok in $oldKeys) {
